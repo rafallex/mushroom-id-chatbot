@@ -4,7 +4,7 @@
 mushroom_chatbot.py
 --------------------------------------------------
 Gradio app for a multimodal mushroom expert chatbot ("SvampSage").
-Implements A1 requirements using Google Gemini.
+A multimodal mushroom-expert chatbot built on Google Gemini.
 - Text + image inputs
 - Streams answers chunk-by-chunk
 - Prints a message if Gemini safety filter triggers (best-effort)
