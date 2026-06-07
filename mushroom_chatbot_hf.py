@@ -259,17 +259,6 @@ with gr.Blocks(theme=gr.themes.Soft(), fill_height=True) as demo:
                 send = gr.Button("Send", variant="primary")
                 clear = gr.Button("Clear")
 
-    examples = gr.Examples(
-        label="Examples",
-        examples=[
-            ["Can you describe the visible structures?", "data/mushroom_amanita.jpg"],
-            ["Is this edible?", "data/mushroom_inkcap.jpg"],
-            ["Transcribe the page text, please.", "data/nya_svampboken_p226.jpg"],
-            ["What genus might this be?", "data/mushroom_bolete.jpg"],
-        ],
-        inputs=[txt, img],
-    )
-
     state_chat = gr.State([])
     state_mem = gr.State({"last_json": None})
 
