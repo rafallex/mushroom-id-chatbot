@@ -11,13 +11,13 @@ Built for the *Large Language Models* course at Uppsala University (1RT730). It 
 - **Structured extraction** — the per-image JSON is parsed and reused, so the bot reasons over a consistent description instead of re-reading the image every turn.
 - **Safety guard** — the system prompt keeps the conversation mushroom-focused and refuses foraging/consumption guidance; calling a poisonous mushroom edible is exactly the failure mode worth designing against.
 - **Graceful failure** — streaming is wrapped in try/except, a missing API key raises a clear error instead of a stack trace, and a triggered safety filter is reported rather than crashing the turn.
-- **Deterministic decoding** (`temperature = 0.0`) for reproducible answers.
+- **Deterministic decoding** for reproducible answers: `temperature = 0.0` on Gemini, greedy decoding (`do_sample=False`) on Hugging Face.
 
 ## Two backends
 
 | File | Backend | Models |
 |---|---|---|
-| `mushroom_chatbot.py` | Google Gemini | `gemini-1.5-flash` (native multimodal) |
+| `mushroom_chatbot.py` | Google Gemini | `gemini-flash-latest` by default (native multimodal) |
 | `mushroom_chatbot_hf.py` | Hugging Face Inference API | Llama-3.1-8B-Instruct + BLIP image captioning |
 
 The Gemini version sends the image straight to a multimodal model. The Hugging Face version captions the image first and then reasons over the caption — a useful pattern when you have a text LLM and a separate captioner rather than a single vision-language model.
@@ -39,6 +39,10 @@ python mushroom_chatbot_hf.py
 ```
 
 Either way, open the local Gradio URL it prints and try a mushroom photo. Keys are read from the environment — nothing is hard-coded.
+
+The default Hugging Face text model, Llama 3.1, is gated: accept its license at huggingface.co/meta-llama/Meta-Llama-3.1-8B-Instruct first, or set `HF_TEXT_MODEL` to an ungated instruct model.
+
+Optional environment variables: `GEMINI_MODEL` and `MODEL_TEMPERATURE` (Gemini backend), `HF_TEXT_MODEL` and `HF_IMAGE_MODEL` (Hugging Face backend).
 
 ## Notes and limits
 

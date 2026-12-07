@@ -129,7 +129,6 @@ JSON:"""
     response = client.text_generation(
         prompt,
         max_new_tokens=256,
-        temperature=0.0,
         do_sample=False,
         return_full_text=False,
     )
@@ -149,7 +148,6 @@ def stream_answer(prompt: str):
     gen = client.text_generation(
         prompt,
         max_new_tokens=512,
-        temperature=0.0,
         do_sample=False,
         stream=True,
         return_full_text=False,
@@ -176,10 +174,20 @@ def make_followup_prompt(user_msg: str, json_mem: Optional[dict], image_desc: Op
     return context + steer + "\n\nUser: " + ask + "\nAssistant:"
 
 # ---------- Gradio streaming callback ----------
+def _as_messages(pairs):
+    """Turn the (user, assistant) pairs kept in state into the role/content
+    dicts a messages-type Chatbot expects."""
+    msgs = []
+    for user, bot in pairs:
+        msgs.append({"role": "user", "content": user})
+        if bot:
+            msgs.append({"role": "assistant", "content": bot})
+    return msgs
+
 def respond(message, image, chat_history, memory):
     user_msg_display = message if message else "(no text)"
     chat_history = chat_history + [(user_msg_display, "")]
-    yield {chatbot: chat_history, state_chat: chat_history, state_mem: memory}
+    yield {chatbot: _as_messages(chat_history), state_chat: chat_history, state_mem: memory}
 
     last_json = memory.get("last_json", None)
     image_desc = None
@@ -210,7 +218,7 @@ def respond(message, image, chat_history, memory):
         chat_history[-1] = (user_msg_display, "")
         for i in range(0, len(summary), 24):
             chat_history[-1] = (user_msg_display, chat_history[-1][1] + summary[i:i+24])
-            yield {chatbot: chat_history, state_chat: chat_history, state_mem: memory}
+            yield {chatbot: _as_messages(chat_history), state_chat: chat_history, state_mem: memory}
         return
 
     # Build follow-up prompt and stream tokens
@@ -222,7 +230,7 @@ def respond(message, image, chat_history, memory):
             # Apply safety guard lightweightly on the fly (only on completed text slices to avoid false triggers)
             safe_partial = safety_guard(acc)
             chat_history[-1] = (user_msg_display, safe_partial)
-            yield {chatbot: chat_history, state_chat: chat_history, state_mem: memory}
+            yield {chatbot: _as_messages(chat_history), state_chat: chat_history, state_mem: memory}
     except Exception as e:
         print(f"[HF][stream_error] {e}")
         # Fallback: single-shot
@@ -231,17 +239,16 @@ def respond(message, image, chat_history, memory):
             out = client.text_generation(
                 prompt,
                 max_new_tokens=512,
-                temperature=0.0,
                 do_sample=False,
                 return_full_text=False,
             )
             out = safety_guard(out.strip())
             chat_history[-1] = (user_msg_display, out or "(no output)")
-            yield {chatbot: chat_history, state_chat: chat_history, state_mem: memory}
+            yield {chatbot: _as_messages(chat_history), state_chat: chat_history, state_mem: memory}
         except Exception as e2:
             print(f"[HF][fatal] {e2}")
             chat_history[-1] = (user_msg_display, "I couldn't generate a response right now.")
-            yield {chatbot: chat_history, state_chat: chat_history, state_mem: memory}
+            yield {chatbot: _as_messages(chat_history), state_chat: chat_history, state_mem: memory}
 
 # ---------- UI ----------
 with gr.Blocks(theme=gr.themes.Soft(), fill_height=True) as demo:

@@ -18,7 +18,7 @@ A multimodal mushroom-expert chatbot built on Google Gemini.
 
 Usage
 -----
-1) Install deps:  pip install gradio google-generativeai pillow
+1) Install deps:  pip install -r requirements.txt
 2) Set env:       set GOOGLE_API_KEY=YOUR_KEY   (Windows, for this session)
 3) Run:           python mushroom_chatbot.py
 """
@@ -31,14 +31,17 @@ import gradio as gr
 
 # Optional: pillow is imported implicitly by gradio for images.
 try:
-    import google.generativeai as genai
-    from google.generativeai import types as gem_types
+    from google import genai
+    from google.genai import types as gem_types
 except Exception as _e:
     genai = None
     gem_types = None
 
 # -------------------- Configuration --------------------
-DEFAULT_MODEL = os.environ.get("GEMINI_MODEL", "gemini-1.5-flash")
+# "gemini-flash-latest" is Google's alias for the newest Flash model, so the app
+# keeps working when individual model versions are retired.
+MODEL_CHOICES = ["gemini-flash-latest", "gemini-3.8-flash", "gemini-3.6-flash"]
+DEFAULT_MODEL = os.environ.get("GEMINI_MODEL", "gemini-flash-latest")
 TEMPERATURE_DEFAULT = float(os.environ.get("MODEL_TEMPERATURE", "0.0"))  # reproducibility
 
 # Global memory for last parsed image JSON
@@ -118,24 +121,20 @@ def _json_summary(j: Dict[str, Any]) -> str:
     return " ".join(parts)
 
 
-def _ensure_gemini_ready():
+def _gemini_client():
     api_key = os.environ.get("GOOGLE_API_KEY") or os.environ.get("GEMINI_API_KEY")
     if not api_key:
         raise RuntimeError("Missing GOOGLE_API_KEY environment variable.")
     if genai is None:
-        raise RuntimeError("google-generativeai package not available. Install requirements.")
-    genai.configure(api_key=api_key)
+        raise RuntimeError("google-genai package not available. Install requirements.")
+    return genai.Client(api_key=api_key)
 
 
-def _gemini_model(model_name: str, temperature: float = TEMPERATURE_DEFAULT):
-    generation_config = {"temperature": float(temperature)}
-    # Keep provider defaults; you may set explicit safety_settings if required by the lab
-    safety_settings = None
-    return genai.GenerativeModel(
-        model_name=model_name,
+def _gemini_config(temperature: float = TEMPERATURE_DEFAULT):
+    # Keep provider default safety settings
+    return gem_types.GenerateContentConfig(
         system_instruction=SYSTEM_PROMPT,
-        generation_config=generation_config,
-        safety_settings=safety_settings,
+        temperature=float(temperature),
     )
 
 
@@ -160,15 +159,18 @@ def gemini_stream_text(prompt: str,
     Stream a plain text response from Gemini.
     Handles safety interruptions and exceptions.
     """
-    _ensure_gemini_ready()
-    model = _gemini_model(model_name, temperature)
+    client = _gemini_client()
     try:
-        response = model.generate_content(prompt, stream=True)
+        response = client.models.generate_content_stream(
+            model=model_name, contents=prompt, config=_gemini_config(temperature)
+        )
         safety_triggered = False
         for ev in response:
             try:
                 # best-effort inspection for safety signals
-                if "SAFETY" in str(getattr(ev, "finish_reason", "")) \
+                candidates = getattr(ev, "candidates", None) or []
+                finish = str(getattr(candidates[0], "finish_reason", "")) if candidates else ""
+                if "SAFETY" in finish \
                    or "safety" in str(getattr(ev, "prompt_feedback", "")).lower() \
                    or "blocked" in str(getattr(ev, "prompt_feedback", "")).lower():
                     safety_triggered = True
@@ -189,8 +191,7 @@ def gemini_image_to_json(image, model_name: str, temperature: float = TEMPERATUR
     Ask Gemini to return STRICT JSON describing the mushroom in the image.
     Returns parsed dict or None. Prints JSON to console on success.
     """
-    _ensure_gemini_ready()
-    model = _gemini_model(model_name, temperature)
+    client = _gemini_client()
     json_prompt = (
         "Analyze this mushroom photo and return STRICT JSON with these fields only:\n"
         "{\n"
@@ -206,7 +207,9 @@ def gemini_image_to_json(image, model_name: str, temperature: float = TEMPERATUR
         "- Respond with JSON only. No explanations, no code fences.\n"
     )
     try:
-        resp = model.generate_content([json_prompt, image])
+        resp = client.models.generate_content(
+            model=model_name, contents=[json_prompt, image], config=_gemini_config(temperature)
+        )
         text = getattr(resp, "text", None) or ""
         data = _clean_json_maybe(text)
         if data is not None:
@@ -235,7 +238,7 @@ def build_user_prompt(user_text: str,
 
 
 # -------------------- Gradio app logic --------------------
-def chat_fn(message: str,
+def chat_fn(message,
             history: List[Dict[str, str]],
             image,
             model_name: str,
@@ -249,6 +252,16 @@ def chat_fn(message: str,
     - If no image, just answer as a mushroom expert.
     """
     global LAST_IMAGE_JSON
+
+    # The multimodal textbox sends {"text": ..., "files": [...]}; a photo dropped
+    # into it is used when the separate image box is empty.
+    if isinstance(message, dict):
+        files = message.get("files") or []
+        message = message.get("text") or ""
+        if image is None and files:
+            from PIL import Image as _PILImage
+            first = files[0]
+            image = _PILImage.open(first if isinstance(first, str) else first["path"])
 
     # Hard safety refusal for preparation/consumption requests
     if _user_wants_preparation(message or ""):
@@ -291,7 +304,7 @@ def chat_fn(message: str,
 def clear_memory():
     global LAST_IMAGE_JSON
     LAST_IMAGE_JSON = None
-    return "✅ Cleared the last image JSON from memory."
+    return [{"role": "assistant", "content": "✅ Cleared the last image JSON from memory."}]
 
 
 def build_ui():
@@ -308,7 +321,7 @@ def build_ui():
         with gr.Row():
             model_name = gr.Dropdown(
                 label="Gemini model",
-                choices=["gemini-1.5-flash", "gemini-1.5-pro"],
+                choices=MODEL_CHOICES if DEFAULT_MODEL in MODEL_CHOICES else [DEFAULT_MODEL] + MODEL_CHOICES,
                 value=DEFAULT_MODEL
             )
             temperature = gr.Slider(label="Temperature", minimum=0.0, maximum=1.0, step=0.1, value=TEMPERATURE_DEFAULT)
